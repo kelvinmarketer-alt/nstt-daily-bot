@@ -1095,6 +1095,7 @@
     "9cf54eb747bd851d",
     "9df17da8548697c0",
     "9e88b7e7ebd45c1e",
+    "9ec237372df715b7",
     "9f5f16cea70e8bfb",
     "9fc64d6ae570b2d3",
     "9fdd21de9346f11f",
@@ -1240,6 +1241,7 @@
     "ce378bf29ee0b058",
     "cea5525c92f3ebfe",
     "cee1ff08ea3c9d38",
+    "cfed65a7bc84a6e0",
     "d0cf80aafa6d5317",
     "d0f89979e30fbf12",
     "d1204aa858b3f8e0",
@@ -1399,7 +1401,7 @@
     "ff94cdb12a3a6002",
     "ffaa9ccec8dd9ef1"
   ],
-  "pk_seen_fb_day": "2026-12-18",
+  "pk_seen_fb_day": "2026-12-19",
   "pk_seen_zalo": [
     "00a61df8631cb406",
     "02f3565875f65724",
@@ -1840,5 +1842,8 @@
   },
   "daily-2026-19/12": {
     "hash": "b9d3e7596e259d4658ecbbde4b4bfce1"
+  },
+  "daily-2026-20/12": {
+    "hash": "49468ea52bebb41d82a2a2560953febb"
   }
 }
