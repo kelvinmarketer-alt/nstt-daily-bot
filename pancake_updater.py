@@ -36,17 +36,21 @@ BASE = "https://pages.fm/api/public_api/v1/pages"
 ADS_SHEET_ID = os.environ.get("ADS_SHEET_ID", "1zkiqyJCV88gszPncZgNFhNQRDP6fvhAWaZ5Sgb479_I")
 SHEET_ADS = "Báo Cáo Ads"
 
-FB_TOKEN = os.environ.get("PANCAKE_FB_TOKEN", "")
-ZALO_TOKEN = os.environ.get("PANCAKE_ZALO_TOKEN", "")
+FB_TOKEN = os.environ.get("PANCAKE_FB_TOKEN", "").strip()
+ZALO_TOKEN = os.environ.get("PANCAKE_ZALO_TOKEN", "").strip()
 # Nạp lịch sử SĐT trước ngày báo cáo (1 lần) để chỉ đếm SĐT THỰC SỰ mới về sau.
 BACKFILL_SINCE = os.environ.get("PANCAKE_BACKFILL_SINCE", "2026-06-01")
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 
 
 def _page_id(tok):
-    p = tok.split(".")[1]
-    p += "=" * (-len(p) % 4)
-    return json.loads(base64.urlsafe_b64decode(p))["id"]
+    """Mã page nằm sẵn trong khoá (JWT). Dán sai / thiếu ký tự -> báo lỗi KHOÁ, không phải lỗi mạng."""
+    try:
+        p = tok.split(".")[1]
+        d = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+        return d.get("page_id") or d["id"]
+    except Exception:
+        raise SourceError("token", "khoá không đúng định dạng (dán thiếu hoặc nhầm)") from None
 
 
 def _norm_phone(s):
@@ -89,9 +93,10 @@ _CHUNK = 25 * 86400  # API pages.fm trả rỗng nếu khoảng since/until quá
 
 def _api(tok, ver, params):
     """GET danh sách hội thoại (retry chống timeout lẻ). Trả JSON hoặc None."""
+    pid = _page_id(tok)
     for attempt in range(3):
         try:
-            r = requests.get(f"{BASE.replace('/v1/', f'/v{ver}/')}/{_page_id(tok)}/conversations",
+            r = requests.get(f"{BASE.replace('/v1/', f'/v{ver}/')}/{pid}/conversations",
                              params={"page_access_token": tok, **params}, timeout=90)
             return r.json()
         except Exception as e:
@@ -198,7 +203,7 @@ def stat_phones(tok, since, until):
 
 
 NAMES = {"fb": "Facebook", "zalo": "Zalo"}
-REASONS = {"token": "khoá Pancake hết hiệu lực, cần dán khoá mới",
+REASONS = {"token": "khoá Pancake sai hoặc hết hiệu lực, cần dán lại khoá",
            "missing": "chưa có khoá Pancake",
            "net": "Pancake không phản hồi, lượt chạy sau sẽ thử lại"}
 
