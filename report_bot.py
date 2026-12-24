@@ -387,6 +387,10 @@ def find_daily(grid, col_ngay, today_ddmm):
     return None
 
 
+# Ô chi tiêu TRỐNG = Meta lỗi nên ads_updater không ghi (ngày không chạy ads thì ô là 0)
+NO_SPEND = "• Chi tiêu: ⚠️ <b>chưa lấy được số từ Meta</b>, lượt sau sẽ thử lại"
+
+
 def section_ads_sp_day(grid, ac, today_ddmm):
     r = find_daily(grid, ac["sp_ngay"], today_ddmm)
     out = ["<b>2️⃣ ADS SẢN PHẨM — TRONG NGÀY</b>"]
@@ -394,11 +398,12 @@ def section_ads_sp_day(grid, ac, today_ddmm):
         out.append("• Chưa có dữ liệu nhập cho hôm nay.")
         return "\n".join(out)
     chi, sdt, dthu = to_int(col(r, ac["sp_chi"])), to_int(col(r, ac["sp_sdt"])), to_int(col(r, ac["sp_dthu"]))
-    out.append(f"• Chi tiêu: <b>{vnd(chi)}</b>")
+    ok = bool(col(r, ac["sp_chi"]).strip())
+    out.append(f"• Chi tiêu: <b>{vnd(chi)}</b>" if ok else NO_SPEND)
     out.append(f"• Doanh thu: <b>{vnd(dthu)}</b>")
-    out.append(f"• Chi tiêu/Doanh thu: <b>{pct(chi, dthu)}</b>")
+    out.append(f"• Chi tiêu/Doanh thu: <b>{pct(chi, dthu) if ok else '—'}</b>")
     out.append(f"• SĐT: <b>{sdt}</b>")
-    out.append(f"• Chi tiêu/SĐT: <b>{per(chi, sdt)}</b>")
+    out.append(f"• Chi tiêu/SĐT: <b>{per(chi, sdt) if ok else '—'}</b>")
     return "\n".join(out)
 
 
@@ -409,11 +414,13 @@ def section_ads_td_day(grid, ac, today_ddmm):
         out.append("• Chưa có dữ liệu nhập cho hôm nay.")
         return "\n".join(out)
     chi, lead, cv = to_int(col(r, ac["td_chi"])), to_int(col(r, ac["td_lead"])), to_int(col(r, ac["td_cv"]))
-    out.append(f"• Chi tiêu: <b>{vnd(chi)}</b>")
-    out.append(f"• Lead (tin nhắn): <b>{lead}</b>")
-    out.append(f"• Chi phí/Lead: <b>{per(chi, lead)}</b>")
+    ok = bool(col(r, ac["td_chi"]).strip())
+    has_lead = ok or bool(col(r, ac["td_lead"]).strip())
+    out.append(f"• Chi tiêu: <b>{vnd(chi)}</b>" if ok else NO_SPEND)
+    out.append(f"• Lead (tin nhắn): <b>{lead if has_lead else 'chưa lấy được'}</b>")
+    out.append(f"• Chi phí/Lead: <b>{per(chi, lead) if ok else '—'}</b>")
     out.append(f"• CV: <b>{cv}</b>")
-    out.append(f"• Chi phí/CV: <b>{per(chi, cv)}</b>")
+    out.append(f"• Chi phí/CV: <b>{per(chi, cv) if ok else '—'}</b>")
     return "\n".join(out)
 
 
@@ -634,7 +641,8 @@ def _ads_split(ads, ac, target):
         if row is None or not 0 <= chi_col < len(row):
             return
         spend[name] = to_int(row[chi_col])
-        row[chi_col] = "0"
+        if row[chi_col].strip():           # ô trống (Meta lỗi) giữ trống -> lấy lại được số thì gửi cập nhật
+            row[chi_col] = "0"
         for i in derived:                  # ô $/Dthu, $/CV trong Sheet cũng chạy theo chi tiêu
             if 0 <= i < len(row):
                 row[i] = ""

@@ -11,6 +11,7 @@ Các cột kết quả kinh doanh (SDT, SLKH, Doanh thu, CV...) để NHẬP TAY
 import os
 import sys
 import json
+import time
 import argparse
 from datetime import datetime, timedelta, timezone
 
@@ -39,14 +40,43 @@ def gclient():
     return gspread.authorize(creds)
 
 
+class MetaError(Exception):
+    """Meta không trả được số (khoá hỏng, mất quyền, mạng...) — KHÁC với 'chi tiêu 0 đ'."""
+
+
+def _meta_get(account, since_iso):
+    """Danh sách data của insights. Thử tối đa 3 lần; vẫn lỗi -> MetaError.
+    Nhật ký PUBLIC: chỉ nêu mã lỗi, không in câu lỗi gốc (có thể kèm khoá)."""
+    why = ""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(3 * attempt)
+        try:
+            js = requests.get(f"{GRAPH}/{account}/insights", params={
+                "fields": "spend,actions",
+                "time_range": json.dumps({"since": since_iso, "until": since_iso}),
+                "access_token": META_TOKEN,
+            }, timeout=60).json()
+        except (requests.RequestException, ValueError) as e:
+            why = type(e).__name__
+            continue
+        if isinstance(js, dict) and isinstance(js.get("data"), list) and "error" not in js:
+            return js["data"]
+        err = js.get("error") if isinstance(js, dict) else None
+        code = err.get("code") if isinstance(err, dict) else None
+        why = f"mã {code}"
+        if code in (10, 100, 190, 200):    # khoá hỏng / thiếu quyền / sai tham số -> thử lại cũng vậy
+            break
+    raise MetaError(why)
+
+
 def meta_day(account, since_iso):
-    """(spend_int, messages_int) cho 1 ngày."""
-    r = requests.get(f"{GRAPH}/{account}/insights", params={
-        "fields": "spend,actions",
-        "time_range": json.dumps({"since": since_iso, "until": since_iso}),
-        "access_token": META_TOKEN,
-    }, timeout=60)
-    data = r.json().get("data", [])
+    """(spend_int, messages_int) cho 1 ngày. data rỗng = ngày đó không chạy ads -> (0, 0). Lỗi -> (None, None)."""
+    try:
+        data = _meta_get(account, since_iso)
+    except MetaError as e:
+        print(f"[Meta] {account} LỖI ({e}) -> giữ nguyên ô trong Sheet, không ghi 0")
+        return None, None
     if not data:
         return 0, 0
     d = data[0]
@@ -131,7 +161,8 @@ def run(target=None, dry=False):
         (c["td_thang"], month), (c["td_ngay"], ddmm), (c["td_chi"], td_spend),
         (c["td_lead"], td_msg),
     ]
-    plan = [(gspread.utils.rowcol_to_a1(rownum, ci + 1), v) for ci, v in cells if ci >= 0]
+    # None = Meta lỗi -> KHÔNG đụng ô đó (giữ số cũ / để trống, không ghi 0 giả)
+    plan = [(gspread.utils.rowcol_to_a1(rownum, ci + 1), v) for ci, v in cells if ci >= 0 and v is not None]
     print(f"[ghi] dòng {rownum} ({ddmm}):", plan)
     if dry:
         print("(dry-run, không ghi)")
