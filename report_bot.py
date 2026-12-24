@@ -648,6 +648,8 @@ def process_daily(anchor, remind_today=True):
     if pk is not None:
         import pancake_updater
         blocks.append("📞 <b>SĐT PANCAKE (FB + Zalo)</b>\n" + "\n".join(pancake_updater.lines(pk)))
+    elif os.environ.get("PANCAKE_FB_TOKEN") or os.environ.get("PANCAKE_ZALO_TOKEN"):
+        blocks.append(PANCAKE_FAIL)
     body = "\n\n".join(blocks)
 
     key = f"daily-{anchor.year}-{ddmm}"
@@ -678,9 +680,13 @@ def _run_ads_updater(target):
         print("[ads_updater] bỏ qua (lỗi):", e, file=sys.stderr)
 
 
+# Lỗi ngoài dự kiến (từng nguồn lỗi đã được pancake_updater.lines nói rõ) — vẫn phải báo, không im lặng
+PANCAKE_FAIL = "📞 <b>SĐT PANCAKE (FB + Zalo)</b>\n⚠️ Chưa lấy được số từ Pancake, cần kiểm tra lại bot."
+
+
 def _run_pancake_updater(target, state):
     """Kéo SĐT mới từ Pancake (FB -> cột SDT của SP; Zalo -> nguồn tự nhiên).
-    Trả về {'fb':n,'zalo':n} hoặc None nếu chưa cấu hình token / lỗi."""
+    1 nguồn lỗi -> vẫn trả số nguồn kia + pk['err']. None nếu chưa cấu hình token / lỗi ngoài dự kiến."""
     if not (os.environ.get("PANCAKE_FB_TOKEN") or os.environ.get("PANCAKE_ZALO_TOKEN")):
         return None
     try:
@@ -741,7 +747,7 @@ def section_period_pancake(start, end):
         return "📞 <b>SĐT PANCAKE (FB + Zalo) cả kỳ</b>\n" + "\n".join(pancake_updater.lines(pk))
     except Exception as e:
         print("[pancake] kỳ bỏ qua (lỗi):", e, file=sys.stderr)
-        return ""
+        return PANCAKE_FAIL
 
 
 def _send_period(state_key, header, dayset, start=None, end=None):

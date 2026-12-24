@@ -7,8 +7,9 @@ on:
         description: "Từ ngày dd/mm/yyyy"
         required: true
       to:
-        description: "Đến ngày dd/mm/yyyy"
-        required: true
+        description: "Đến ngày dd/mm/yyyy (bỏ trống = chạy thử đúng luồng bản tin sáng cho 1 ngày)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -28,4 +29,4 @@ jobs:
           FROM: ${{ inputs.from }}
           DIAG: "1"
           TO: ${{ inputs.to }}
-        run: python pancake_updater.py --date "$FROM" --to "$TO" --no-write
+        run: python pancake_updater.py --date "$FROM" ${TO:+--to "$TO"} --no-write

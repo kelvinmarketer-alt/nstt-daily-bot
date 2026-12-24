@@ -67,6 +67,23 @@ def _day_bounds(day):
     return int(s.timestamp()), int(e.timestamp())
 
 
+class SourceError(RuntimeError):
+    """1 nguồn Pancake không đọc được. code: 'token' (khoá bị đổi / hết hiệu lực) | 'net' (không phản hồi / lỗi khác)."""
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+def _check(js, ver):
+    """Báo SourceError khi Pancake không trả lời / từ chối — KHÔNG coi lỗi là '0 SĐT'."""
+    if js is None:
+        raise SourceError("net", f"Pancake v{ver}: không phản hồi")
+    if js.get("success") is False:
+        msg = str(js.get("message") or "không đọc được hội thoại")
+        raise SourceError("token" if "token" in msg.lower() else "net", f"Pancake v{ver}: {msg}")
+    return js.get("conversations") or []
+
+
 _CHUNK = 25 * 86400  # API pages.fm trả rỗng nếu khoảng since/until quá rộng (>~1 tháng) -> chia nhỏ
 
 
@@ -78,7 +95,9 @@ def _api(tok, ver, params):
                              params={"page_access_token": tok, **params}, timeout=90)
             return r.json()
         except Exception as e:
-            print(f"[pancake] v{ver} {params.get('page_number') or ''} lỗi (lần {attempt + 1}): {e}")
+            # lỗi mạng của requests kèm cả URL -> che khoá trước khi in (repo + nhật ký public)
+            print(f"[pancake] v{ver} {params.get('page_number') or ''} lỗi (lần {attempt + 1}): "
+                  f"{str(e).replace(tok, '***')}")
     return None
 
 
@@ -100,10 +119,7 @@ def _collect_phones(tok, since, until):
         seg_end = min(seg_start + _CHUNK, until)
         pn = 1
         while pn <= 400:  # chặn vô hạn
-            js = _api(tok, 1, {"since": seg_start, "until": seg_end, "page_number": pn})
-            if js is None:
-                break
-            convs = js.get("conversations", [])
+            convs = _check(_api(tok, 1, {"since": seg_start, "until": seg_end, "page_number": pn}), 1)
             if not convs:
                 break
             for c in convs:
@@ -127,11 +143,8 @@ def _collect_active_phones(tok, since, until):
     v2 trả hội thoại mới cập nhật trước -> lùi trang tới khi cũ hơn `since`."""
     phones, last = set(), None
     for _ in range(300):  # chặn vô hạn (60 hội thoại/trang)
-        js = _api(tok, 2, {"last_conversation_id": last} if last else {})
-        convs = (js or {}).get("conversations") or []
+        convs = _check(_api(tok, 2, {"last_conversation_id": last} if last else {}), 2)
         if not convs:
-            if js is None or js.get("success") is False:
-                raise RuntimeError(f"Pancake v2: {(js or {}).get('message', 'không đọc được hội thoại')}")
             break
         for c in convs:
             if since <= _ts(c.get("updated_at")) <= until:
@@ -163,8 +176,10 @@ def split_period(tok, since, until, seen_hashes=None):
 def period(start_day, end_day):
     """4 dòng SĐT cho kỳ [start_day, end_day] (ngày VN) — đọc thẳng Pancake, không dùng state."""
     s, u = _day_bounds(start_day)[0], _day_bounds(end_day)[1]
-    fb, zl = split_period(FB_TOKEN, s, u), split_period(ZALO_TOKEN, s, u)
-    return _four(fb, zl, s, u)
+    pk = {}
+    for name, tok in _sources():
+        _load_source(pk, name, tok, s, u, lambda: split_period(tok, s, u))
+    return _total(pk)
 
 
 def stat_phones(tok, since, until):
@@ -178,28 +193,63 @@ def stat_phones(tok, since, until):
             return None
         return sum(int(r.get("phone_number_count") or 0) for r in js["data"])
     except Exception as e:
-        print("[pancake] thống kê lỗi:", e)
+        print("[pancake] thống kê lỗi:", str(e).replace(tok, "***"))
         return None
 
 
-def _four(fb, zl, since, until):
-    pk = {"fb": fb["new"], "fb_old": fb["old"], "fb_all": fb["all"],
-          "zalo": zl["new"], "zalo_all": zl["all"], "total": fb["all"] + zl["all"]}
-    sf, sz = stat_phones(FB_TOKEN, since, until), stat_phones(ZALO_TOKEN, since, until)
-    if sf is not None and sz is not None:
-        pk.update(stat_fb=sf, stat_zalo=sz)
+NAMES = {"fb": "Facebook", "zalo": "Zalo"}
+REASONS = {"token": "khoá Pancake hết hiệu lực, cần dán khoá mới",
+           "missing": "chưa có khoá Pancake",
+           "net": "Pancake không phản hồi, lượt chạy sau sẽ thử lại"}
+
+
+def _sources():
+    return (("fb", FB_TOKEN), ("zalo", ZALO_TOKEN))
+
+
+def _load_source(pk, name, tok, since, until, count):
+    """Đếm 1 nguồn rồi ghi vào pk. Nguồn lỗi -> pk['err'][name] = mã lý do, KHÔNG ảnh hưởng nguồn kia.
+    Chỉ lưu MÃ lý do (state.json + tin Telegram không được chứa nội dung lỗi gốc)."""
+    try:
+        if not tok:
+            raise SourceError("missing", "chưa cấu hình khoá")
+        r = count()
+    except Exception as e:
+        code = getattr(e, "code", "net") if isinstance(e, SourceError) else "net"
+        pk.setdefault("err", {})[name] = code
+        print(f"[pancake] nguồn {NAMES[name]} LỖI ({code}): {str(e).replace(tok, '***') if tok else e}")
+        return
+    pk.get("err", {}).pop(name, None)
+    pk[name], pk[f"{name}_old"], pk[f"{name}_all"] = r["new"], r["old"], r["all"]
+    st = stat_phones(tok, since, until)
+    if st is not None:
+        pk[f"stat_{name}"] = st
+
+
+def _total(pk):
+    """Tổng chỉ có nghĩa khi ĐỦ 2 nguồn."""
+    pk.pop("total", None)
+    if pk.get("err"):
+        return pk
+    pk.pop("err", None)
+    pk["total"] = pk["fb_all"] + pk["zalo_all"]
     return pk
 
 
 def lines(pk):
-    """4 dòng hiển thị (HTML Telegram) + đối chiếu màn Thống kê Pancake + định nghĩa. pk = kết quả run()/period()."""
-    out = [
-        f"• (1) SĐT mới lần đầu (FB): <b>{pk.get('fb', 0)}</b>",
-        f"• (2) SĐT khách cũ nhắn lại (FB): <b>{pk.get('fb_old', 0)}</b>",
-        f"• (3) SĐT Zalo: <b>{pk.get('zalo_all', 0)}</b> (trong đó mới {pk.get('zalo', 0)})",
-        f"• (4) Tổng SĐT FB + Zalo: <b>{pk.get('total', 0)}</b> = hội thoại có SĐT trên Pancake",
+    """4 dòng hiển thị (HTML Telegram) + đối chiếu màn Thống kê Pancake + định nghĩa. pk = kết quả run()/period().
+    Nguồn lỗi -> dòng ⚠️ nói rõ nguồn nào + ghi 'chưa lấy được', không hiện số 0 giả."""
+    err = pk.get("err") or {}
+    none = "<b>chưa lấy được</b>"
+    out = [f"⚠️ <b>Nguồn {NAMES[n]} đang lỗi</b>: {REASONS.get(c, REASONS['net'])}." for n, c in sorted(err.items())]
+    out += [
+        "• (1) SĐT mới lần đầu (FB): " + (none if "fb" in err else f"<b>{pk.get('fb', 0)}</b>"),
+        "• (2) SĐT khách cũ nhắn lại (FB): " + (none if "fb" in err else f"<b>{pk.get('fb_old', 0)}</b>"),
+        "• (3) SĐT Zalo: " + (none if "zalo" in err else f"<b>{pk.get('zalo_all', 0)}</b> (trong đó mới {pk.get('zalo', 0)})"),
+        "• (4) Tổng SĐT FB + Zalo: " + ("<b>chưa đủ nguồn để cộng</b>" if err else
+                                       f"<b>{pk.get('total', 0)}</b> = hội thoại có SĐT trên Pancake"),
     ]
-    if "stat_fb" in pk:
+    if not err and "stat_fb" in pk and "stat_zalo" in pk:
         out.append(f"• Màn Thống kê Pancake: FB {pk['stat_fb']} + Zalo {pk['stat_zalo']} = "
                    f"<b>{pk['stat_fb'] + pk['stat_zalo']}</b> (chỉ SĐT khách gửi trong kỳ)")
     out.append("<i>(1) số lần đầu nhắn page FB · (2) số đã nhắn trước kỳ, nay nhắn lại · "
@@ -226,9 +276,10 @@ def _extend_baseline(state, key, tok, upto_day):
     seen = set(state.get(key, []))
     before = len(seen)
     # gồm cả hội thoại cũ có hoạt động -> SĐT đã đếm "mới" hôm qua không bị đếm mới lần nữa
-    # (chỉ lùi tối đa 7 ngày cho phần hoạt động — baseline thường chỉ thiếu 1 ngày)
-    for num in _collect_phones(tok, since, until) | _collect_active_phones(
-            tok, max(since, until - 7 * 86400), until):
+    # Lần nạp ĐẦU (từ BACKFILL_SINCE) chỉ lùi 7 ngày cho phần hoạt động; các lần sau lấy đủ khoảng còn thiếu
+    # (vd khoá hỏng nhiều tuần rồi mới dán khoá mới).
+    active_since = since if bl_day else max(since, until - 7 * 86400)
+    for num in _collect_phones(tok, since, until) | _collect_active_phones(tok, active_since, until):
         seen.add(_hash(num))
     state[key] = sorted(seen)
     state[day_key] = upto_iso
@@ -263,7 +314,8 @@ ZALO_HEADER = "SĐT Zalo"
 
 
 def _write_row(day, fb_new, zalo_new):
-    """Ghi SĐT mới FB -> cột 'SDT' (khối SP) và SĐT Zalo -> cột 'SĐT Zalo' (J), đúng dòng ngày."""
+    """Ghi SĐT mới FB -> cột 'SDT' (khối SP) và SĐT Zalo -> cột 'SĐT Zalo' (J), đúng dòng ngày.
+    None = nguồn đang lỗi -> KHÔNG đụng ô đó (để trống / giữ nguyên, không ghi 0)."""
     gc = _gclient()
     ws = gc.open_by_key(ADS_SHEET_ID).worksheet(SHEET_ADS)
     vals = ws.get_all_values()
@@ -290,36 +342,46 @@ def _write_row(day, fb_new, zalo_new):
     if row is None:
         print(f"[pancake] chưa có dòng ngày {ddmm} -> bỏ ghi")
         return
-    if col_sdt >= 0:
+    if col_sdt >= 0 and fb_new is not None:
         updates.append({"range": gspread.utils.rowcol_to_a1(row + 1, col_sdt + 1),
                         "values": [[fb_new]]})
-    updates.append({"range": gspread.utils.rowcol_to_a1(row + 1, col_zalo + 1),
-                    "values": [[zalo_new]]})
+    if zalo_new is not None:
+        updates.append({"range": gspread.utils.rowcol_to_a1(row + 1, col_zalo + 1),
+                        "values": [[zalo_new]]})
+    if not updates:
+        return
     ws.batch_update(updates, value_input_option="USER_ENTERED")
     print(f"[pancake] ghi dòng {row + 1} ({ddmm}): SDT(FB)={fb_new} | Zalo={zalo_new}")
 
 
 def run(target, state, write=True):
-    """Trả về {'fb':n, 'zalo':n} hoặc None nếu chưa cấu hình token."""
+    """Trả về pk (xem _load_source/lines) hoặc None nếu chưa cấu hình khoá nào.
+    Mỗi nguồn chạy RIÊNG: 1 nguồn lỗi thì nguồn kia vẫn đếm, ghi sheet và lưu state bình thường."""
     if not FB_TOKEN and not ZALO_TOKEN:
         return None
     day_before = target - timedelta(days=1)
-    if FB_TOKEN:
-        _extend_baseline(state, "pk_seen_fb", FB_TOKEN, day_before)
-    if ZALO_TOKEN:
-        _extend_baseline(state, "pk_seen_zalo", ZALO_TOKEN, day_before)
+    s, u = _day_bounds(target)
     key = f"{target.year}-{target.month:02d}-{target.day:02d}"
-    pk = state.get("pk_daily", {}).get(key)
-    if not (pk and "total" in pk):
-        # chưa có số đủ 4 dòng cho ngày này -> đếm. Đã có thì giữ nguyên: hội thoại hôm qua mà khách nhắn
-        # tiếp hôm nay sẽ "trôi" khỏi ngày hôm qua -> đếm lại ở mốc 07h/08h sẽ tụt số và gửi CẬP NHẬT thừa.
-        pk = _four(_count_day(state, "pk_seen_fb", FB_TOKEN, target),
-                   _count_day(state, "pk_seen_zalo", ZALO_TOKEN, target), *_day_bounds(target))
-    print(f"[pancake {target.strftime('%d/%m')}] SĐT FB mới={pk['fb']} cũ={pk['fb_old']} | "
-          f"Zalo={pk['zalo_all']} (mới {pk['zalo']}) | tổng={pk['total']}")
+    # Nguồn đã có số cho ngày này thì giữ nguyên: hội thoại hôm qua mà khách nhắn tiếp hôm nay sẽ "trôi" khỏi
+    # ngày hôm qua -> đếm lại ở mốc 07h/08h sẽ tụt số và gửi CẬP NHẬT thừa. Chỉ đếm lại nguồn còn thiếu/lỗi.
+    pk = json.loads(json.dumps(state.get("pk_daily", {}).get(key) or {}))
+
+    def count(name, tok):
+        _extend_baseline(state, f"pk_seen_{name}", tok, day_before)
+        return _count_day(state, f"pk_seen_{name}", tok, target)
+
+    for name, tok in _sources():
+        if f"{name}_all" not in pk or name in pk.get("err", {}):
+            _load_source(pk, name, tok, s, u, lambda: count(name, tok))
+    _total(pk)
+    err = pk.get("err", {})
+    print(f"[pancake {target.strftime('%d/%m')}] "
+          + ("FB=lỗi" if "fb" in err else f"SĐT FB mới={pk['fb']} cũ={pk['fb_old']}") + " | "
+          + ("Zalo=lỗi" if "zalo" in err else f"Zalo={pk['zalo_all']} (mới {pk['zalo']})")
+          + f" | tổng={pk.get('total', 'chưa đủ')}")
     if write:  # sheet giữ như cũ: cột SDT = SĐT mới FB, cột 'SĐT Zalo' = SĐT mới Zalo
         try:
-            _write_row(target, pk["fb"], pk["zalo"])
+            _write_row(target, None if "fb" in err else pk["fb"], None if "zalo" in err else pk["zalo"])
         except Exception as e:
             print("[pancake] lỗi ghi sheet:", e)
     state.setdefault("pk_daily", {})[key] = pk
@@ -358,11 +420,21 @@ if __name__ == "__main__":
                     break
                 last = convs[-1].get("id")
             print(name, {k: f"{v[0]} hội thoại / {len(v[1])} SĐT" for k, v in sorted(st.items())})
-            print(name, "v1 (tạo trong kỳ):", len(_collect_phones(tok, s, u)) if tok else 0)
+            try:
+                print(name, "v1 (tạo trong kỳ):", len(_collect_phones(tok, s, u)) if tok else 0)
+            except SourceError as e:
+                print(name, "v1 LỖI:", e)
     if a.to:
         pk = period(tgt, datetime.strptime(a.to, "%d/%m/%Y").replace(tzinfo=VN_TZ))
         print(pk)
         print("\n".join(lines(pk)))
     else:
-        st = {}
-        print(run(tgt, st, write=not a.no_write))
+        # --no-write: chạy đúng luồng bản tin sáng trên BẢN SAO state.json, không ghi sheet, không lưu state
+        try:
+            with open(os.environ.get("STATE_FILE", "state.json"), encoding="utf-8") as f:
+                st = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            st = {}
+        res = run(tgt, st, write=not a.no_write)
+        print(res)
+        print("\n".join(lines(res)) if res else "Chưa cấu hình khoá Pancake")
