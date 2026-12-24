@@ -4,7 +4,7 @@ on:
   schedule:
     # Mục tiêu gửi ~06:00 sáng VN. GitHub Actions scheduled hay TRỄ vài chục phút→vài giờ
     # nên đặt nhiều mốc; TIN GỘP có dedup theo ngày -> chỉ mốc chạy đầu tiên gửi, mốc sau
-    # chỉ gửi lại khi số liệu đổi. (Muốn 06:00 CHÍNH XÁC: dùng cron-job.org gọi workflow_dispatch.)
+    # chỉ gửi lại khi số liệu đổi đáng kể (chi tiêu lệch từ 5%, hoặc việc/lead/CV/SĐT/doanh thu đổi). (Muốn 06:00 CHÍNH XÁC: dùng cron-job.org gọi workflow_dispatch.)
     - cron: "0 22 * * *"   # 05:00 VN (bù trễ nhẹ -> ~06:00)
     - cron: "0 23 * * *"   # 06:00 VN
     - cron: "0 0 * * *"    # 07:00 VN — chốt nếu 2 mốc trên bị trễ

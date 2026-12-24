@@ -21,6 +21,7 @@ import io
 import sys
 import json
 import hashlib
+import hmac
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone, timedelta, date
@@ -578,9 +579,12 @@ def _work_body(day, grid, rec_grid):
 
 def _ads_body(target):
     """Chuỗi 4 mục CHI PHÍ ADS (SP/TD ngày + SP/TD tháng) cho 1 ngày."""
-    ddmm = f"{target.day:02d}/{target.month:02d}"
     ads = fetch_grid(SHEET_ADS, ADS_SHEET_ID)
-    ac = _ads_cols(ads)
+    return _ads_text(ads, _ads_cols(ads), target)
+
+
+def _ads_text(ads, ac, target):
+    ddmm = f"{target.day:02d}/{target.month:02d}"
     return "\n\n".join([
         section_ads_sp_day(ads, ac, ddmm),
         section_ads_td_day(ads, ac, ddmm),
@@ -611,16 +615,54 @@ def process_ads(target):
     save_state(state)
 
 
-def _block_hashes(blocks):
-    """Mã băm ngắn từng khối của tin gộp, để biết khối nào đổi giữa 2 lượt.
-    Chỉ băm + tên khối (repo và nhật ký PUBLIC — không in nội dung tin)."""
-    out = {}
-    for name, text in blocks:
-        parts = [(name, text)]
-        if name == "ads":                  # tách 4 mục ads để chỉ đúng mục đổi
-            parts = [(f"ads{i}", t) for i, t in enumerate(text.split("\n\n"), 2)]
-        for n, t in parts:
-            out[n] = hashlib.md5(t.encode("utf-8")).hexdigest()[:8]
+RESEND_PCT = 5   # sếp chốt 24/12/2026: chi tiêu lệch từ 5% so với tin ĐÃ GỬI mới gửi lại
+
+
+def _secret_hash(text):
+    """Băm có khoá: state.json nằm trong repo PUBLIC, băm thường thì đoán ngược được số ngắn (SĐT, lead...)."""
+    return hmac.new(BOT_TOKEN.encode(), text.encode("utf-8"), hashlib.sha256).hexdigest()[:12]
+
+
+def _ads_split(ads, ac, target):
+    """Tách ads thành (chi tiêu, phần còn lại): Meta chốt chi tiêu hôm trước trễ nên số nhích mỗi lượt.
+    chi tiêu = {mục: số tiền}; phần còn lại = 4 mục dựng với chi tiêu = 0 (chỉ còn doanh thu, SĐT, lead, CV...)."""
+    ddmm = f"{target.day:02d}/{target.month:02d}"
+    g = [list(r) for r in ads]
+    spend = {}
+
+    def take(name, row, chi_col, *derived):
+        if row is None or not 0 <= chi_col < len(row):
+            return
+        spend[name] = to_int(row[chi_col])
+        row[chi_col] = "0"
+        for i in derived:                  # ô $/Dthu, $/CV trong Sheet cũng chạy theo chi tiêu
+            if 0 <= i < len(row):
+                row[i] = ""
+
+    m = str(target.month)
+    td_rows = [r for r in g if col(r, ac["tdm_thang"]).strip() == m and col(r, ac["tdm_chi"]).strip()]
+    take("sp_thang", _month_row(g, ac["m_thang"], ac["m_chi"], target.month), ac["m_chi"], ac["m_cpdthu"])
+    if len(td_rows) >= 2:                  # giống section_ads_td_month: bảng TD là dòng tháng cuối
+        take("td_thang", td_rows[-1], ac["tdm_chi"], ac["tdm_cpcv"])
+    take("sp_ngay", find_daily(g, ac["sp_ngay"], ddmm), ac["sp_chi"])
+    take("td_ngay", find_daily(g, ac["td_ngay"], ddmm), ac["td_chi"])
+    return spend, _ads_text(g, ac, target)
+
+
+def _mask_spend(spend, key):
+    """Che số tiền trước khi lưu state (repo PUBLIC): nhân hệ số bí mật riêng từng ngày + từng mục.
+    Vẫn so được % lệch vì hệ số giữ nguyên giữa các lượt."""
+    return {k: round(v * (1 + int(_secret_hash(f"{key}|{k}")[:8], 16) / 1e6), 2) for k, v in spend.items()}
+
+
+def _changes(old, new):
+    """Tên các phần đổi ĐÁNG KỂ so với tin đã gửi ([] = không gửi lại).
+    🎉 việc vừa xong chỉ có ở 1 lượt nên lượt sau mất khối này không tính là đổi."""
+    out = [k for k in sorted(set(old["khoi"]) | set(new["khoi"])) if old["khoi"].get(k) != new["khoi"].get(k)]
+    for k in sorted(set(old["chi"]) | set(new["chi"])):
+        a, b = old["chi"].get(k, 0), new["chi"].get(k, 0)
+        if a != b and (not a or abs(b - a) / a * 100 >= RESEND_PCT):
+            out.append(f"chi_{k}")
     return out
 
 
@@ -657,25 +699,32 @@ def process_daily(anchor, remind_today=True):
             "🎉 <b>VIỆC VỪA HOÀN THÀNH</b> (kéo dài nhiều ngày)\n" +
             "\n".join(_fmt_task(r, c, show_deadline=True) for r in newly_done)
         ))
-    blocks.append(("ads", "📊 <b>CHI PHÍ ADS</b>\n" + _ads_body(anchor)))
+    ads = fetch_grid(SHEET_ADS, ADS_SHEET_ID)
+    ac = _ads_cols(ads)
+    blocks.append(("ads", "📊 <b>CHI PHÍ ADS</b>\n" + _ads_text(ads, ac, anchor)))
     if pk is not None:
         import pancake_updater
         blocks.append(("pancake", "📞 <b>SĐT PANCAKE (FB + Zalo)</b>\n" + "\n".join(pancake_updater.lines(pk))))
     elif os.environ.get("PANCAKE_FB_TOKEN") or os.environ.get("PANCAKE_ZALO_TOKEN"):
         blocks.append(("pancake", PANCAKE_FAIL))
     body = "\n\n".join(t for _, t in blocks)
-    khoi = _block_hashes(blocks)
 
     key = f"daily-{anchor.year}-{ddmm}"
+    spend, ads_rest = _ads_split(ads, ac, anchor)
+    parts = {n: t for n, t in blocks if n not in ("ads", "vua_xong")}
+    parts.update((f"ads{i}", t) for i, t in enumerate(ads_rest.split("\n\n"), 2))
+    sig = {"khoi": {n: _secret_hash(t) for n, t in parts.items()}, "chi": _mask_spend(spend, key)}
     entry = state.get(key, {})
     h = hashlib.md5(body.encode("utf-8")).hexdigest()
     if entry.get("hash") == h:
         print(f"[{key}] không đổi -> bỏ qua")
+    elif "sig" in entry and not newly_done and not _changes(entry["sig"], sig):
+        # giữ nguyên sig của tin ĐÃ GỬI -> nhích dần nhiều lượt vẫn cộng dồn tới ngưỡng
+        print(f"[{key}] không đổi đáng kể (chi tiêu lệch dưới {RESEND_PCT}%) -> bỏ qua")
     else:
-        old = entry.get("khoi")
-        if old is not None:
-            doi = sorted(k for k in set(old) | set(khoi) if old.get(k) != khoi.get(k))
-            print(f"[{key}] khối đổi: {', '.join(doi)}")
+        if "sig" in entry:                 # chỉ in tên phần đổi, không in nội dung (nhật ký PUBLIC)
+            doi = _changes(entry["sig"], sig) + (["vua_xong"] if newly_done else [])
+            print(f"[{key}] phần đổi: {', '.join(doi)}")
         tag = " (🔄 CẬP NHẬT)" if "hash" in entry else ""
         header = (
             f"📋 <b>BÁO CÁO HÀNG NGÀY{tag} — NÔNG SẢN TUẤN TÚ</b>\n"
@@ -683,7 +732,8 @@ def process_daily(anchor, remind_today=True):
         )
         send_telegram(header + "\n\n" + body)
         entry["hash"] = h
-        entry["khoi"] = khoi
+        entry["sig"] = sig
+        entry.pop("khoi", None)
         state[key] = entry
     save_state(state)
 

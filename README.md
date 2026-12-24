@@ -2,7 +2,7 @@
 
 Bot gửi **1 báo cáo buổi sáng** (`python report_bot.py daily`), **tất cả là số liệu NGÀY HÔM TRƯỚC**
 — vì NV và chi tiêu Ads chỉ chốt cuối ngày, nên sáng hôm sau mới đủ dữ liệu. Chạy **9h** và lặp lại
-**11h, 14h** để bắt cập nhật muộn (chỉ gửi lại khi nội dung đổi).
+**11h, 14h** để bắt cập nhật muộn (chỉ gửi lại khi chi tiêu lệch từ 5% hoặc phần khác đổi).
 
 ### 🧑‍💻 Phần CÔNG VIỆC (của ngày hôm trước)
 1. **Công việc nhân viên** — tách 4 nhóm: ✅ Hoàn thành / 🟡 Đang làm / 🔄 Đang làm tiếp (việc cũ còn hạn) /
