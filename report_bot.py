@@ -611,6 +611,19 @@ def process_ads(target):
     save_state(state)
 
 
+def _block_hashes(blocks):
+    """Mã băm ngắn từng khối của tin gộp, để biết khối nào đổi giữa 2 lượt.
+    Chỉ băm + tên khối (repo và nhật ký PUBLIC — không in nội dung tin)."""
+    out = {}
+    for name, text in blocks:
+        parts = [(name, text)]
+        if name == "ads":                  # tách 4 mục ads để chỉ đúng mục đổi
+            parts = [(f"ads{i}", t) for i, t in enumerate(text.split("\n\n"), 2)]
+        for n, t in parts:
+            out[n] = hashlib.md5(t.encode("utf-8")).hexdigest()[:8]
+    return out
+
+
 def process_daily(anchor, remind_today=True):
     """TIN GỘP: công việc + việc định kỳ + 🎉 việc vừa xong + chi phí ads —
     tất cả số liệu NGÀY HÔM TRƯỚC, chỉ MỘT tin Telegram.
@@ -635,22 +648,23 @@ def process_daily(anchor, remind_today=True):
     work_body, wcount = _work_body(anchor, grid, rec_grid)
     blocks = []
     if work_body:
-        blocks.append("🧑‍💻 <b>CÔNG VIỆC</b>\n" + work_body)
+        blocks.append(("viec", "🧑‍💻 <b>CÔNG VIỆC</b>\n" + work_body))
     elif remind_today:
-        blocks.append("🧑‍💻 <b>CÔNG VIỆC</b>\n⚠️ Chưa có nhân viên nhập công việc.")
+        blocks.append(("viec", "🧑‍💻 <b>CÔNG VIỆC</b>\n⚠️ Chưa có nhân viên nhập công việc."))
     if newly_done:
         c, _ = _task_cols(grid)
-        blocks.append(
+        blocks.append(("vua_xong",
             "🎉 <b>VIỆC VỪA HOÀN THÀNH</b> (kéo dài nhiều ngày)\n" +
             "\n".join(_fmt_task(r, c, show_deadline=True) for r in newly_done)
-        )
-    blocks.append("📊 <b>CHI PHÍ ADS</b>\n" + _ads_body(anchor))
+        ))
+    blocks.append(("ads", "📊 <b>CHI PHÍ ADS</b>\n" + _ads_body(anchor)))
     if pk is not None:
         import pancake_updater
-        blocks.append("📞 <b>SĐT PANCAKE (FB + Zalo)</b>\n" + "\n".join(pancake_updater.lines(pk)))
+        blocks.append(("pancake", "📞 <b>SĐT PANCAKE (FB + Zalo)</b>\n" + "\n".join(pancake_updater.lines(pk))))
     elif os.environ.get("PANCAKE_FB_TOKEN") or os.environ.get("PANCAKE_ZALO_TOKEN"):
-        blocks.append(PANCAKE_FAIL)
-    body = "\n\n".join(blocks)
+        blocks.append(("pancake", PANCAKE_FAIL))
+    body = "\n\n".join(t for _, t in blocks)
+    khoi = _block_hashes(blocks)
 
     key = f"daily-{anchor.year}-{ddmm}"
     entry = state.get(key, {})
@@ -658,6 +672,10 @@ def process_daily(anchor, remind_today=True):
     if entry.get("hash") == h:
         print(f"[{key}] không đổi -> bỏ qua")
     else:
+        old = entry.get("khoi")
+        if old is not None:
+            doi = sorted(k for k in set(old) | set(khoi) if old.get(k) != khoi.get(k))
+            print(f"[{key}] khối đổi: {', '.join(doi)}")
         tag = " (🔄 CẬP NHẬT)" if "hash" in entry else ""
         header = (
             f"📋 <b>BÁO CÁO HÀNG NGÀY{tag} — NÔNG SẢN TUẤN TÚ</b>\n"
@@ -665,6 +683,7 @@ def process_daily(anchor, remind_today=True):
         )
         send_telegram(header + "\n\n" + body)
         entry["hash"] = h
+        entry["khoi"] = khoi
         state[key] = entry
     save_state(state)
 
