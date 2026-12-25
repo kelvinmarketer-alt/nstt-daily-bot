@@ -670,6 +670,7 @@
     "0a5f8116e0649d11",
     "0a92dc8b82f91955",
     "0ae1d5698aa8ecc0",
+    "0aee95de2dcf3ac6",
     "0b237fe4002330e4",
     "0b43a100cf9a1139",
     "0c2936a1ab1e4c35",
@@ -1193,6 +1194,7 @@
     "b7efc528e7e85d9d",
     "b7f62ab997427fbc",
     "b82695c36973cd13",
+    "b82cdad7b46dbfb8",
     "b86bc867cac3b36b",
     "b8f23f5581c2009b",
     "b8f4fcef4f97da30",
@@ -1279,6 +1281,7 @@
     "d841ced289724893",
     "d8430a8021be9a0d",
     "d894ab729e6658ad",
+    "d8a869c78668788e",
     "d8c418f57e0d4d1d",
     "d90b3559c082a084",
     "d97e14f86f720a26",
@@ -1416,7 +1419,7 @@
     "ff94cdb12a3a6002",
     "ffaa9ccec8dd9ef1"
   ],
-  "pk_seen_fb_day": "2026-12-23",
+  "pk_seen_fb_day": "2026-12-24",
   "pk_seen_zalo": [
     "00a61df8631cb406",
     "00f7da0c1347c319",
@@ -1514,6 +1517,7 @@
     "676094faa380e1fa",
     "67b28812c2dc459a",
     "687bfa30679113e3",
+    "69802287518bc593",
     "69ab8a966df94f6b",
     "6dab630fa50a155e",
     "6e09d6791b132837",
@@ -1567,6 +1571,7 @@
     "b16ae8149653008c",
     "b1faa2ab42d4a0e1",
     "b282060f9e77f75a",
+    "b2a922daebfd037f",
     "b4eb10e12e993ba6",
     "b7030c9583f8c02b",
     "b7b3aa823d152321",
@@ -1584,6 +1589,7 @@
     "c86d38aed207e7be",
     "cc3dcc715786ed15",
     "cecd7a2e34152911",
+    "d0cf80aafa6d5317",
     "d2806d68705afad9",
     "d355098a5a688844",
     "d3f241efb5ea9cb9",
@@ -1627,7 +1633,7 @@
     "fa242db0fcf28d17",
     "fb6f61646b256703"
   ],
-  "pk_seen_zalo_day": "2026-12-23",
+  "pk_seen_zalo_day": "2026-12-24",
   "pk_daily": {
     "2026-09-29": {
       "fb": 0,
@@ -1709,6 +1715,17 @@
       "zalo_all": 3,
       "stat_zalo": 1,
       "total": 8
+    },
+    "2026-12-25": {
+      "fb": 4,
+      "fb_old": 2,
+      "fb_all": 6,
+      "stat_fb": 5,
+      "zalo": 1,
+      "zalo_old": 4,
+      "zalo_all": 5,
+      "stat_zalo": 3,
+      "total": 11
     }
   },
   "weekly-2026-W39": {
@@ -2030,6 +2047,25 @@
         "td_thang": 17789963141.9,
         "sp_ngay": 1180867830.72,
         "td_ngay": 597813013.42
+      }
+    }
+  },
+  "daily-2026-25/12": {
+    "hash": "0aac060ed4a8fd243d24e88cfb367718",
+    "sig": {
+      "khoi": {
+        "viec": "11ccc7dcc0f6",
+        "pancake": "1b7c763b8a47",
+        "ads2": "b0d275d4a464",
+        "ads3": "8601a3e758b2",
+        "ads4": "0ad7498de359",
+        "ads5": "a022ffc8880e"
+      },
+      "chi": {
+        "sp_thang": 24342829557.77,
+        "td_thang": 19397106577.34,
+        "sp_ngay": 1163964777.7,
+        "td_ngay": 402800553.15
       }
     }
   }
